@@ -364,3 +364,22 @@ def test_attach_hooks():
     finally:
         if orig_hooks:
             sys.modules["crewai.hooks"] = orig_hooks
+
+
+def test_verify_with_peer_key() -> None:
+    """Regression: verify() checked every message against its own key."""
+    from crewai_nti import NTIGuardrailMiddleware
+
+    alice = NTIGuardrailMiddleware(agent_id="alice")
+    bob = NTIGuardrailMiddleware(agent_id="bob")
+
+    msg = b"handoff payload"
+    sig = alice.sign(msg)
+
+    assert bob.verify(msg, sig) is False
+    assert bob.verify(msg, sig, public_key_hex=alice.public_key_hex()) is True
+
+    bob.register_agent_key("alice", alice)
+    assert bob.verify(msg, sig, agent_id="alice") is True
+    assert bob.verify(msg, sig, agent_id="carol") is False
+    assert bob.verify(b"tampered", sig, agent_id="alice") is False

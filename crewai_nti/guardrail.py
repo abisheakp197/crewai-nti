@@ -75,11 +75,51 @@ class NTIGuardrailMiddleware:
         """Signs message bytes using Dilithium5 PQC key and returns hex signature."""
         return self.pqc_key.sign(message)
 
-    def verify(self, message: bytes, signature_hex: str) -> bool:
-        """Verifies a Dilithium5 PQC signature against a message."""
+    def _signer_public_key_hex(
+        self,
+        agent_id: Optional[str] = None,
+        public_key_hex: Optional[str] = None,
+    ) -> Optional[str]:
+        """Resolve the key that should have signed a message."""
+        if public_key_hex:
+            return str(public_key_hex)
+        if agent_id:
+            entry = self.registered_agent_keys.get(agent_id)
+            if entry is None:
+                return None
+            if isinstance(entry, str):
+                return entry
+            key = getattr(entry, "pqc_key", entry)
+            getter = getattr(key, "public_key_hex", None)
+            if callable(getter):
+                return str(getter())
+            return None
+        return self.public_key_hex()
+
+    def verify(
+        self,
+        message: bytes,
+        signature_hex: str,
+        agent_id: Optional[str] = None,
+        public_key_hex: Optional[str] = None,
+    ) -> bool:
+        """
+        Verifies a Dilithium5 PQC signature against a message.
+
+        The key is taken from ``public_key_hex`` when given, otherwise from the
+        key registered for ``agent_id``, otherwise this agent's own key. A
+        message from an unregistered agent is rejected rather than checked
+        against the wrong key.
+        """
+        key_hex = self._signer_public_key_hex(agent_id, public_key_hex)
+        if key_hex is None:
+            return False
         try:
-            return bool(self.pqc_key.verify(message, signature_hex))
-        except (TypeError, ValueError, AttributeError):
+            from ube_foundation import PqcVerifier
+
+            verifier = PqcVerifier.from_public_key_hex(key_hex)
+            return bool(verifier.verify(message, signature_hex))
+        except (TypeError, ValueError, AttributeError, RuntimeError):
             return False
 
     def verify_tool_execution(self, tool_name: str, tool_input: Union[dict, Any]) -> bool:
